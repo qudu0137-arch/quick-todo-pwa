@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <!-- 手机竖屏优先配置：禁止双指缩放错乱，并适配刘海屏/灵动岛安全区域 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#3B6EF6" />
+  <meta name="description" content="手机竖屏优先的随手记待办与双保险提醒 PWA 应用，支持本地存储、自动归档和日历导出。" />
+
+  <!-- iOS Safari 添加到主屏幕（PWA）专用配置 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="随手待办" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+
+  <!-- 标准 PWA 清单与图标（统一使用相对路径，方便部署在 GitHub Pages 子目录下） -->
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+
+  <title>随手记 · 待办与提醒</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- 整个手机应用的主容器（在电脑端会自动居中成手机宽度，在手机端占满全屏） -->
+  <div class="app-shell">
+
+    <!-- ==================== 1. 顶部标题栏与提醒开关 ==================== -->
+    <header class="app-header">
+      <div class="header-title-group">
+        <h1 class="app-title">随手记待办</h1>
+        <p id="today-date-label" class="app-subtitle">加载日期中...</p>
+      </div>
+
+      <div class="header-actions">
+        <!-- 浏览器原生提醒权限按钮 -->
+        <button
+          id="notify-toggle-btn"
+          type="button"
+          class="pill-btn"
+          aria-label="管理浏览器定时提醒权限"
+        >
+          <span class="pill-icon" aria-hidden="true">🔔</span>
+          <span id="notify-toggle-text">开启提醒</span>
+        </button>
+
+        <!-- 安装到手机桌面按钮（浏览器支持 PWA 安装时自动显示） -->
+        <button
+          id="install-pwa-btn"
+          type="button"
+          class="pill-btn pill-btn-accent hidden"
+          aria-label="安装应用到桌面"
+        >
+          <span class="pill-icon" aria-hidden="true">📲</span>
+          <span>安装</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== 2. 顶部随手速记输入区 ==================== -->
+    <section class="composer-card" aria-label="添加新待办">
+      <form id="todo-form" class="composer-form" autocomplete="off">
+        <!-- 主输入行：输入事项 + 提交按钮 -->
+        <div class="input-row">
+          <input
+            id="task-title-input"
+            type="text"
+            class="task-input"
+            placeholder="记下要做的事，回车即可添加..."
+            maxlength="120"
+            required
+            aria-label="待办事项内容"
+          />
+          <button type="submit" class="add-btn">添加</button>
+        </div>
+
+        <!-- 选填截止时间区域：默认收起细节或直接点快捷按钮，零打扰 -->
+        <div class="deadline-row">
+          <label for="task-deadline-input" class="deadline-label">
+            <span aria-hidden="true">⏰</span>
+            <span>截止时间（选填）</span>
+          </label>
+          <div class="deadline-input-wrap">
+            <input
+              id="task-deadline-input"
+              type="datetime-local"
+              class="deadline-input"
+              aria-label="截止时间，可留空"
+            />
+            <button
+              id="clear-deadline-btn"
+              type="button"
+              class="clear-btn hidden"
+              title="清除截止时间"
+              aria-label="清除截止时间"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <!-- 手机端快捷时间按钮：点一下自动填入常用时间，不用费劲滚轮选时间 -->
+        <div class="quick-time-chips" role="group" aria-label="快捷设置截止时间">
+          <button type="button" class="chip-btn" data-quick-time="1h">+1小时</button>
+          <button type="button" class="chip-btn" data-quick-time="tonight">今晚 20:00</button>
+          <button type="button" class="chip-btn" data-quick-time="tomorrow">明早 09:00</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ==================== 3. 三大视图切换栏 ==================== -->
+    <nav class="tab-bar" role="tablist" aria-label="待办视图切换">
+      <button
+        type="button"
+        class="tab-btn active"
+        role="tab"
+        aria-selected="true"
+        data-tab="todo"
+      >
+        <span>待办</span>
+        <span id="count-todo" class="tab-badge">0</span>
+      </button>
+
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        data-tab="today"
+      >
+        <span>当天已办</span>
+        <span id="count-today" class="tab-badge">0</span>
+      </button>
+
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        data-tab="history"
+      >
+        <span>历史已办</span>
+        <span id="count-history" class="tab-badge">0</span>
+      </button>
+    </nav>
+
+    <!-- ==================== 4. 事项列表主展示区 ==================== -->
+    <main id="task-list-container" class="task-list-container" aria-live="polite">
+      <!-- 内容由 app.js 动态渲染：待办列表 / 当天已办列表 / 历史已办按日折叠列表 -->
+    </main>
+
+    <!-- 底部轻提示条（双保险说明） -->
+    <footer class="app-footer">
+      <p>数据仅保存在本机浏览器 · 带截止时间可导出 <code>.ics</code> 加入手机日历防漏响</p>
+    </footer>
+  </div>
+
+  <!-- 屏幕底部轻量气泡提示（Toast），用于反馈“已添加”“已导出日历”或到点提醒 -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <!-- 引入核心逻辑脚本 -->
+  <script src="./app.js"></script>
+</body>
+</html>
