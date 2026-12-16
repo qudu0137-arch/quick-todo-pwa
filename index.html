@@ -2,10 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <!-- 手机竖屏优先配置：禁止双指缩放错乱，并适配刘海屏/灵动岛安全区域 -->
+  <!-- 手机竖屏优先配置：适配刘海屏/灵动岛安全区域 -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#3B6EF6" />
-  <meta name="description" content="手机竖屏优先的随手记待办与双保险提醒 PWA 应用，支持本地存储、自动归档和日历导出。" />
+  <meta name="description" content="手机竖屏优先的随手记待办与双保险提醒 PWA 应用，支持 AWS 云端账号同步、自动归档和日历导出。" />
 
   <!-- iOS Safari 添加到主屏幕（PWA）专用配置 -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -13,19 +13,169 @@
   <meta name="apple-mobile-web-app-title" content="随手待办" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
 
-  <!-- 标准 PWA 清单与图标（统一使用相对路径，方便部署在 GitHub Pages 子目录下） -->
+  <!-- 标准 PWA 清单与图标（统一使用相对路径，兼容 GitHub Pages 子目录） -->
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
 
-  <title>随手记 · 待办与提醒</title>
+  <title>随手记 · 云端待办与提醒</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <!-- 整个手机应用的主容器（在电脑端会自动居中成手机宽度，在手机端占满全屏） -->
-  <div class="app-shell">
+  <!-- 顶部轻量网络请求进度条（请求云端 API 时显示） -->
+  <div id="global-loading-bar" class="global-loading-bar hidden" aria-hidden="true"></div>
 
-    <!-- ==================== 1. 顶部标题栏与提醒开关 ==================== -->
+  <!-- ========================================================================
+       视图 A：未登录时显示 —— Amazon Cognito 登录 / 注册 / 邮箱验证码确认页
+       ======================================================================== -->
+  <div id="auth-view" class="auth-shell">
+    <div class="auth-brand">
+      <img src="./icons/icon-192.png" alt="随手记待办图标" class="auth-logo" />
+      <h1 class="auth-title">随手记待办</h1>
+      <p class="auth-subtitle">登录账号，手机与电脑云端实时同步</p>
+    </div>
+
+    <section class="auth-card" aria-label="账号认证">
+      <!-- 登录 / 注册 / 邮箱验证 切换栏 -->
+      <div class="auth-tabs" role="tablist" aria-label="认证模式切换">
+        <button type="button" class="auth-tab-btn active" role="tab" aria-selected="true" data-auth-mode="login">
+          登录
+        </button>
+        <button type="button" class="auth-tab-btn" role="tab" aria-selected="false" data-auth-mode="register">
+          注册
+        </button>
+        <button type="button" class="auth-tab-btn" role="tab" aria-selected="false" data-auth-mode="confirm">
+          验证邮箱
+        </button>
+      </div>
+
+      <!-- 认证错误或状态提示条 -->
+      <div id="auth-message" class="auth-message hidden" role="alert"></div>
+
+      <!-- 1. 登录表单 -->
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <div class="field-group">
+          <label for="login-email" class="field-label">邮箱地址</label>
+          <input
+            id="login-email"
+            type="email"
+            class="field-input"
+            placeholder="name@example.com"
+            autocomplete="username"
+            required
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="login-password" class="field-label">密码</label>
+          <input
+            id="login-password"
+            type="password"
+            class="field-input"
+            placeholder="请输入登录密码"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <button id="login-submit-btn" type="submit" class="primary-block-btn">
+          登录并同步待办
+        </button>
+      </form>
+
+      <!-- 2. 注册表单 -->
+      <form id="register-form" class="auth-form hidden" autocomplete="off">
+        <div class="field-group">
+          <label for="register-email" class="field-label">注册邮箱</label>
+          <input
+            id="register-email"
+            type="email"
+            class="field-input"
+            placeholder="输入你的常用邮箱"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="register-password" class="field-label">设置密码</label>
+          <input
+            id="register-password"
+            type="password"
+            class="field-input"
+            placeholder="至少 8 位，含大小写字母、数字和符号"
+            autocomplete="new-password"
+            minlength="8"
+            required
+          />
+          <p class="field-hint">安全要求：至少 8 位，需同时包含大写字母、小写字母、数字和特殊符号（如 <code>Todo@2026</code>）</p>
+        </div>
+
+        <div class="field-group">
+          <label for="register-password-confirm" class="field-label">确认密码</label>
+          <input
+            id="register-password-confirm"
+            type="password"
+            class="field-input"
+            placeholder="请再次输入密码"
+            autocomplete="new-password"
+            minlength="8"
+            required
+          />
+        </div>
+
+        <button id="register-submit-btn" type="submit" class="primary-block-btn">
+          注册账号并发送验证码
+        </button>
+      </form>
+
+      <!-- 3. 邮箱验证码确认表单 -->
+      <form id="confirm-form" class="auth-form hidden" autocomplete="off">
+        <div class="field-group">
+          <label for="confirm-email" class="field-label">注册邮箱</label>
+          <input
+            id="confirm-email"
+            type="email"
+            class="field-input"
+            placeholder="输入刚刚注册的邮箱"
+            required
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="confirm-code" class="field-label">邮箱验证码</label>
+          <input
+            id="confirm-code"
+            type="text"
+            inputmode="numeric"
+            class="field-input"
+            placeholder="输入邮件里收到的 6 位数字验证码"
+            maxlength="10"
+            required
+          />
+        </div>
+
+        <button id="confirm-submit-btn" type="submit" class="primary-block-btn">
+          验证邮箱并激活账号
+        </button>
+
+        <button id="resend-code-btn" type="button" class="text-link-btn">
+          没收到邮件？重新发送验证码
+        </button>
+      </form>
+    </section>
+
+    <footer class="auth-footer">
+      <p>由 Amazon Cognito + AWS Lambda 提供多端加密同步</p>
+    </footer>
+  </div>
+
+  <!-- ========================================================================
+       视图 B：登录成功后显示 —— 随手记待办主界面
+       ======================================================================== -->
+  <div id="app-view" class="app-shell hidden">
+
+    <!-- ==================== 1. 顶部标题栏、账号与操作 ==================== -->
     <header class="app-header">
       <div class="header-title-group">
         <h1 class="app-title">随手记待办</h1>
@@ -57,6 +207,23 @@
       </div>
     </header>
 
+    <!-- 云端账号状态栏：显示当前邮箱、手动同步按钮和退出登录按钮 -->
+    <div class="account-bar">
+      <div class="account-info">
+        <span class="cloud-dot" aria-hidden="true"></span>
+        <span id="user-email-label" class="account-email">云端已登录</span>
+      </div>
+      <div class="account-actions">
+        <button id="sync-now-btn" type="button" class="mini-action-btn" title="从云端拉取最新待办">
+          <span id="sync-icon" aria-hidden="true">↻</span>
+          <span>同步</span>
+        </button>
+        <button id="logout-btn" type="button" class="mini-action-btn mini-action-danger">
+          退出登录
+        </button>
+      </div>
+    </div>
+
     <!-- ==================== 2. 顶部随手速记输入区 ==================== -->
     <section class="composer-card" aria-label="添加新待办">
       <form id="todo-form" class="composer-form" autocomplete="off">
@@ -71,10 +238,10 @@
             required
             aria-label="待办事项内容"
           />
-          <button type="submit" class="add-btn">添加</button>
+          <button id="add-task-btn" type="submit" class="add-btn">添加</button>
         </div>
 
-        <!-- 选填截止时间区域：默认收起细节或直接点快捷按钮，零打扰 -->
+        <!-- 选填截止时间区域 -->
         <div class="deadline-row">
           <label for="task-deadline-input" class="deadline-label">
             <span aria-hidden="true">⏰</span>
@@ -99,7 +266,7 @@
           </div>
         </div>
 
-        <!-- 手机端快捷时间按钮：点一下自动填入常用时间，不用费劲滚轮选时间 -->
+        <!-- 手机端快捷时间按钮 -->
         <div class="quick-time-chips" role="group" aria-label="快捷设置截止时间">
           <button type="button" class="chip-btn" data-quick-time="1h">+1小时</button>
           <button type="button" class="chip-btn" data-quick-time="tonight">今晚 20:00</button>
@@ -146,16 +313,16 @@
 
     <!-- ==================== 4. 事项列表主展示区 ==================== -->
     <main id="task-list-container" class="task-list-container" aria-live="polite">
-      <!-- 内容由 app.js 动态渲染：待办列表 / 当天已办列表 / 历史已办按日折叠列表 -->
+      <!-- 内容由 app.js 动态渲染：加载状态 / 待办列表 / 当天已办 / 历史已办折叠列表 -->
     </main>
 
-    <!-- 底部轻提示条（双保险说明） -->
+    <!-- 底部轻提示条 -->
     <footer class="app-footer">
-      <p>数据仅保存在本机浏览器 · 带截止时间可导出 <code>.ics</code> 加入手机日历防漏响</p>
+      <p>数据已通过 AWS 云端多端同步 · 带截止时间可导出 <code>.ics</code> 加入手机日历防漏响</p>
     </footer>
   </div>
 
-  <!-- 屏幕底部轻量气泡提示（Toast），用于反馈“已添加”“已导出日历”或到点提醒 -->
+  <!-- 屏幕底部轻量气泡提示（Toast） -->
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
   <!-- 引入核心逻辑脚本 -->

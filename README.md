@@ -1,159 +1,92 @@
-# 随手记待办 & 提醒（纯原生 PWA 教学版）
+# 随手记待办 & 提醒（AWS 云端多端同步 PWA 版）
 
-一个**手机竖屏优先**、开箱即用的「随手记待办 & 双保险提醒」网页应用。
+一个**手机竖屏优先**、支持**手机与电脑多端实时同步**的「随手记待办 & 双保险提醒」网页应用。
 
 - **在线访问（GitHub Pages）**：https://qudu0137-arch.github.io/quick-todo-pwa/
-- **手机端建议**：用手机 Safari / Chrome 打开上方链接后「添加到主屏幕」，即可像原生 App 一样离线秒开。
-
-本项目**没有使用 React、Vue 或任何打包构建工具**，只用最纯粹的原生 `HTML + CSS + JavaScript` 写成，代码结构清晰、中文注释详尽，非常适合前端初学者阅读、修改和二次开发。
+- **后端架构**：Amazon Cognito（账号认证）+ AWS Lambda Function URL（REST API）+ Amazon DynamoDB（云端存储）
+- **前端架构**：纯原生 `HTML + CSS + JavaScript`，无 React/Vue、无构建工具，代码按职责清晰分区并附详细中文注释。
 
 ---
 
 ## 核心功能一览
 
-- **随手速记**：顶部输入事项回车即可添加；截止时间完全**选填**（不填就是普通待办，填了自动显示实时倒计时），并提供 `+1小时` / `今晚 20:00` / `明早 09:00` 快捷按钮。
+- **多端云端同步**：通过邮箱注册 / 验证码激活 / 登录账号，待办数据实时保存在 AWS 云端；支持手动点 `↻ 同步` 以及切换回网页自动静默拉取最新数据。
+- **Token 自动续期**：登录后将 `Access Token`、`ID Token`、`Refresh Token` 缓存在本地；每次请求云端自动携带 `Authorization: Bearer <accessToken>`，遇到 `401` 时自动用 `Refresh Token` 静默刷新并重试，彻底过期则安全退回登录页。
+- **随手速记**：顶部输入事项回车即可添加；截止时间完全**选填**（不填为普通待办，填了显示实时倒计时），提供 `+1小时` / `今晚 20:00` / `明早 09:00` 快捷按钮。
 - **三大视图自动流转**：
-  - **待办**：展示所有未完成事项；有截止时间的排在最前面，快到期（2 小时内）或已过期会用**红色标签**醒目高亮。
-  - **当天已办**：今天勾选完成的事项会立刻流转到这里。
-  - **历史已办**：只要跨过零点（过了一天），昨天的「当天已办」会自动归档到这里，并**按日期分组折叠**，随时回顾。
-- **双保险提醒**：
-  - **保险 1（网页开启时）**：点击顶部 `🔔 开启提醒`，到截止时间后浏览器会弹出原生系统通知。
-  - **保险 2（手机锁屏防漏响）**：带截止时间的任务旁边自带 `📅 加入日历` 按钮，一键导出标准 `.ics` 文件，导入手机系统日历并自动附带「提前 15 分钟 + 准点」双闹钟。
-- **PWA 支持**：补全了 `manifest.json`、`sw.js` 和多尺寸图标，可直接「添加到主屏幕」，像原生 App 一样离线秒开。
+  - **待办**：未完成事项；有截止时间的排最前面，快到期（2 小时内）或已过期用**红色标签**高亮。
+  - **当天已办**：今天勾选完成的事项。
+  - **历史已办**：过了一天自动归档到这里，按日期分组折叠，方便随时回顾。
+- **双保险提醒**：网页开启时支持浏览器原生 `Notification` 到点弹窗；带截止时间任务自带 `📅 加入日历` 按钮，一键导出 `.ics` 文件交给手机系统日历防锁屏漏响。
 
 ---
 
 ## 一、文件结构大白话图解
 
-整个项目就这几个文件，没有复杂的 `node_modules`，打开就能看懂：
-
 ```text
-├── index.html          # 【骨架】决定页面上有什么东西（输入框、三个标签页、列表区域）
-├── style.css           # 【皮肤】决定页面长什么样（手机竖屏排版、圆角卡片、红色高亮标签）
-├── app.js              # 【大脑】决定点按钮后发生什么（增删改查、自动归档、倒计时、导出日历）
-├── manifest.json       # 【身份证】告诉手机浏览器：应用叫什么名字、图标长啥样、全屏怎么打开
-├── sw.js               # 【离线管家】Service Worker，把核心文件缓存到手机里，断网也能打开
-├── icons/              # 【应用图标】添加到手机桌面时显示的图标（SVG + 192px/512px PNG）
-│   ├── icon.svg
-│   ├── icon-192.png
-│   └── icon-512.png
-└── README.md           # 【说明书】也就是你现在正在看的这份文档
+├── index.html          # 【骨架】包含「未登录认证页（登录/注册/验证邮箱）」与「登录后待办主界面」
+├── style.css           # 【皮肤】手机竖屏排版、认证卡片、顶部轻量 Loading 条、红色紧急标签
+├── app.js              # 【大脑】Cognito 认证服务 + 云端 REST API 读写层 + 自动归档 + 双保险提醒
+├── manifest.json       # 【身份证】PWA 应用名称、图标与全屏打开配置
+├── sw.js               # 【离线管家】仅缓存同源静态外壳，AWS 云端请求直连网络不缓存
+├── icons/              # 【应用图标】SVG + 192px / 512px PNG
+└── README.md           # 【说明书】项目原理、接口说明与启动验证指南
 ```
 
 ---
 
-## 二、数据是怎么流转的？（大白话版）
-
-### 1. 一次操作的完整旅程
-
-当你在页面上**添加一条待办**、**打勾完成**或**删除**时，背后其实就是一个非常简单的圆圈（单向数据流）：
-
-```text
-  [ 你在手机上操作 ]
-   输入文字 / 点勾选 / 点删除
-            │
-            ▼
-  [ app.js 事件监听 ]  ──► 听到了你的操作，决定怎么改数据
-            │
-            ▼
-  [ 数据读写层 (第 2 区) ]
-   addTaskRecord / updateTaskRecord / deleteTaskRecord
-            │
-            ├──► saveTasks() ──► 存进浏览器 localStorage（关掉网页也不丢）
-            │
-            ▼
-  [ 分类与渲染 renderApp() ]
-   按日期自动分流成「待办 / 当天已办 / 历史已办」，重新画到页面上
-            │
-            ▼
-  [ 你看到最新界面 ]
-```
-
-用 Mermaid 流程图看更直观：
+## 二、云端认证与数据流转图解
 
 ```mermaid
 flowchart TD
-    A["用户在界面操作\n(添加 / 勾选 / 删除)"] --> B["app.js 事件监听\n(bindEvents)"]
-    B --> C["数据读写层\n(add / update / delete)"]
-    C --> D[("浏览器 localStorage\n本地持久化存储")]
-    C --> E["三大视图自动分流\n(categorizeTasks)"]
-    E --> F["重新渲染页面\n(renderApp)"]
-    F --> A
-```
+    U["用户在手机 / 电脑打开网页"] --> C{"本地有登录 Token?"}
+    C -- "没有" --> AUTH["显示认证页\n(登录 / 注册 / 邮箱验证码确认)"]
+    AUTH --> COG["Amazon Cognito 公开 HTTP 接口\n(USER_PASSWORD_AUTH / SignUp / ConfirmSignUp)"]
+    COG -- "返回 Access / ID / Refresh Token" --> LS[("localStorage\n仅存登录凭证")]
+    LS --> MAIN["进入待办主界面"]
+    C -- "有" --> MAIN
 
-### 2. 三大视图如何「自动流转」？
-
-很多初学者会以为「历史归档」需要写一个复杂的后台定时脚本去搬运数据。其实这里用了一个更聪明、零出错的办法——**按日期动态分类**：
-
-每一条待办在 `localStorage` 里都长这样：
-
-```json
-{
-  "id": "task_1765872000000_ab12c",
-  "title": "买牛奶和鸡蛋",
-  "deadline": "2026-12-16T12:00:00.000Z",
-  "completed": true,
-  "completedAt": "2026-12-16T09:15:00.000Z",
-  "completedDate": "2026-12-16",
-  "notified": false
-}
-```
-
-每次页面渲染时，`categorizeTasks()` 会把所有数据过一遍筛子：
-
-```mermaid
-flowchart LR
-    T["全部任务列表"] --> Q1{"completed === false ?"}
-    Q1 -- "是 (未完成)" --> V1["📌 待办视图\n有截止时间的排前面\n快到期/过期标红"]
-    Q1 -- "否 (已完成)" --> Q2{"completedDate === 今天 ?"}
-    Q2 -- "是 (今天勾的)" --> V2["✅ 当天已办\n按完成时间倒序"]
-    Q2 -- "否 (昨天或更早)" --> V3["🗂️ 历史已办\n按日期自动分组折叠"]
-```
-
-- **勾选完成**：把 `completed` 改成 `true`，并记下当天的本地日期 `completedDate`（例如 `"2026-12-16"`）→ 立刻出现在**当天已办**。
-- **过了一天**：第二天变成 `"2026-12-17"` 时，程序一对比发现 `completedDate !== 今天` → 自动归档到**历史已办**，按日期折叠起来！
-- **不小心勾错了**：在「当天已办」或「历史已办」里再点一下圆圈，就会恢复成未完成，立刻回到**待办**。
-
-### 3. 双保险提醒是怎么工作的？
-
-```text
-带截止时间的待办
-   ├── 保险 1：网页开着时 ──► 每 15 秒巡检一次 ──► 到点触发浏览器原生 Notification 弹窗
-   └── 保险 2：担心手机锁屏漏响 ──► 点击「📅 加入日历」 ──► 导出 .ics 文件交给手机系统日历响铃
+    MAIN --> API["云端数据读写层 (app.js 第 3 区)\n请求头带 Authorization: Bearer <accessToken>"]
+    API --> LAMBDA["AWS Lambda Function URL\nGET / POST / PUT / DELETE /tasks"]
+    LAMBDA --> DDB[("Amazon DynamoDB\n按 userId 隔离存储")]
+    LAMBDA -- "返回 401" --> REFRESH["自动用 Refresh Token 静默续期\n失败则跳回登录页"]
+    REFRESH --> API
 ```
 
 ---
 
-## 三、以后怎么把 `localStorage` 升级成云端数据库？
+## 三、后端接口约定（AWS Lambda Function URL）
 
-在 `app.js` 的 **第 2 区：数据读写层（Data Storage Layer）**，我们刻意把所有跟存储有关的函数独立了出来：
+所有业务请求统一携带：
+- `Content-Type: application/json`
+- `Authorization: Bearer <accessToken>`
 
-- `loadTasks()` — 读取全部任务
-- `saveTasks(tasks)` — 保存任务列表
-- `addTaskRecord(title, deadlineISO)` — 新增一条任务
-- `updateTaskRecord(taskId, updates)` — 修改某条任务
-- `deleteTaskRecord(taskId)` — 删除某条任务
-
-以后当你学了后端接口（比如 Node.js / Python / Supabase / Cloudflare Workers），只需要：
-
-1. 把 `loadTasks()` 改成 `async function loadTasks()`，里面用 `fetch('/api/tasks')` 从服务器拉取数据。
-2. 把 `addTaskRecord` / `updateTaskRecord` / `deleteTaskRecord` 里的 `saveTasks()` 换成对应的 `POST` / `PATCH` / `DELETE` 请求。
-3. 页面渲染、倒计时、日历导出、三大视图流转的代码**全部原封不动**！
+| 操作 | 方法与路径 | 说明 |
+| --- | --- | --- |
+| 获取全部任务 | `GET /tasks` | 返回 `{ "tasks": [...] }` |
+| 新增任务 | `POST /tasks` | 写入新待办，返回 `201 { "task": {...} }` |
+| 更新任务 | `PUT /tasks/{taskId}` | 整条更新任务状态或字段，返回 `200 { "task": {...} }` |
+| 删除任务 | `DELETE /tasks/{taskId}` | 删除指定任务，返回 `200 { "deleted": "..." }` |
 
 ---
 
-## 四、如何安装到手机主屏幕（PWA）？
+## 四、本地启动与验证方式
 
-打开部署好的 GitHub Pages 网址后：
+### 1. 本地启动静态服务器
 
-- **iPhone（Safari 浏览器）**：点击底部中间的「分享」图标 → 往下滑选择「添加到主屏幕」→ 点击右上角「添加」。
-- **Android（Chrome / Edge 浏览器）**：点击页面顶部自动出现的 `📲 安装` 按钮，或点击浏览器右上角菜单选择「安装应用 / 添加到主屏幕」。
+在项目目录打开终端，任选以下一种方式启动本地静态服务（推荐使用 HTTP 服务以便 PWA 和浏览器通知正常工作）：
 
----
+- **VS Code 插件**：右键 `index.html` 选择 **Open with Live Server**。
+- **PowerShell / 任意静态服务器**：如 `npx serve .` 或 `python -m http.server 8080`，然后访问 `http://localhost:8080`。
 
-## 本地直接体验
+### 2. 推送更新到 GitHub Pages（线上多端同步验证）
 
-由于没有任何构建依赖，你甚至不需要安装 Node.js：
+如果希望直接在手机和电脑通过线上地址验证：
 
-1. 直接双击打开 `index.html` 就能使用待办、倒计时、自动归档和 `.ics` 导出功能。
-2. 如果想体验完整的 PWA 离线缓存和浏览器通知，建议通过 GitHub Pages（HTTPS）或本地静态服务器（例如 VS Code 的 Live Server 插件，或 `python -m http.server`）打开。
+```bash
+git add .
+git commit -m "feat: 接入 AWS Cognito 认证与 Lambda 云端多端同步"
+git push
+```
+
+等待约 30～60 秒后，打开 https://qudu0137-arch.github.io/quick-todo-pwa/（如之前装过旧版 PWA，刷新两次即可由 `sw.js` `v2` 自动更新）。
