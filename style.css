@@ -358,12 +358,12 @@ input {
   color: var(--brand);
 }
 
-/* 7. 任务列表容器 */
+/* 7. 任务列表容器（增大卡片垂直间距，避免手机滑动列表时误触） */
 .task-list-container {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 /* 视图顶部小提示（例如自动归档提示） */
@@ -373,17 +373,17 @@ input {
   color: var(--text-muted);
 }
 
-/* 单条任务卡片 */
+/* 单条任务卡片（加大左右区域间距，将勾选框与删除按钮明确拉开） */
 .task-card {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 14px;
+  gap: 14px;
+  padding: 16px 14px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-item);
-  transition: transform 0.12s ease, border-color 0.15s ease;
+  transition: transform 0.38s ease, opacity 0.38s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 /* 快到期或已过期的任务卡片：左侧红色高亮条 + 浅红边框 */
@@ -391,6 +391,24 @@ input {
   border-color: var(--danger-border);
   border-left: 4px solid var(--danger);
   background: linear-gradient(90deg, #fffafa 0%, #ffffff 35%);
+}
+
+/* 勾选完成瞬间：约 0.4 秒的划线淡出反馈动画 */
+.task-card.is-completing {
+  opacity: 0.25;
+  transform: translateX(10px) scale(0.985);
+  pointer-events: none;
+}
+
+.task-card.is-completing .check-btn {
+  border-color: var(--success);
+  background: var(--success);
+  color: #ffffff;
+}
+
+.task-card.is-completing .task-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
 }
 
 /* 已完成的任务卡片：稍微柔和，标题加删除线 */
@@ -512,26 +530,56 @@ input {
   transform: scale(0.95);
 }
 
-/* 右侧删除按钮 */
+/* 右侧删除按钮（靠右独立排布，与左侧勾选框保持远距离，防止误删） */
 .delete-btn {
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border: none;
+  min-width: 34px;
+  height: 34px;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-size: 15px;
+  font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+  transition: all 0.18s ease;
 }
 
 .delete-btn:hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+/* 删除二次确认态：原地变为醒目红色「确认删除」胶囊，3 秒内再点一次才真正删除 */
+.delete-btn.is-confirming {
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 12px;
+  box-shadow: 0 3px 10px rgba(229, 57, 53, 0.28);
+  animation: confirm-pop 0.16s ease;
+}
+
+.delete-btn.is-confirming:hover {
+  background: #c62828;
+  color: #ffffff;
+}
+
+@keyframes confirm-pop {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: scale(1);
+  }
 }
 
 /* 8. 历史已办：按日期分组折叠面板（使用原生 <details> 实现） */
@@ -591,10 +639,9 @@ input {
 .history-items {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 0 12px 12px;
+  gap: 12px;
+  padding: 12px;
   border-top: 1px solid var(--border-color);
-  padding-top: 10px;
   background: #fafbfe;
 }
 
@@ -1008,4 +1055,251 @@ input {
 
 .auth-footer p {
   margin: 0;
+}
+
+/* ==========================================================================
+   15. 底部 5 秒可点击「撤销」提示条（Undo Snackbar）
+   ========================================================================== */
+.toast-undo {
+  pointer-events: auto;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(26, 34, 51, 0.95);
+  color: #ffffff;
+  font-size: 14px;
+  line-height: 1.4;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  animation: toast-in 0.2s ease;
+}
+
+.toast-undo-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast-undo-btn {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(125, 168, 255, 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(59, 110, 246, 0.28);
+  color: #93c5fd;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.toast-undo-btn:hover {
+  background: rgba(59, 110, 246, 0.45);
+  color: #ffffff;
+}
+
+.toast-undo-btn:active {
+  transform: scale(0.95);
+}
+
+/* 5 秒倒计时细进度条 */
+.toast-undo-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: var(--brand);
+  transform-origin: left center;
+  animation: undo-countdown 5s linear forwards;
+}
+
+@keyframes undo-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ==========================================================================
+   16. 国内浏览器 / iOS Safari「添加到桌面」引导弹窗
+   ========================================================================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 1500;
+  animation: fade-in 0.18s ease;
+}
+
+@media (min-width: 560px) {
+  .modal-backdrop {
+    align-items: center;
+  }
+}
+
+.modal-sheet {
+  width: 100%;
+  max-width: 440px;
+  max-height: 85dvh;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border-radius: 20px;
+  padding: 18px;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: sheet-up 0.22s ease;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.modal-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-icon {
+  font-size: 20px;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.modal-close-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.guide-env-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.guide-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.guide-step-num {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+
+.guide-step strong {
+  color: var(--text-primary);
+}
+
+.guide-tip {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.guide-tip-blue {
+  background: var(--brand-soft);
+  border-color: #c7d7fe;
+  color: #1e40af;
+}
+
+.modal-ok-btn {
+  margin-top: 2px;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }

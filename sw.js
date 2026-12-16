@@ -3,7 +3,7 @@
  * 作用：缓存静态页面外壳（HTML/CSS/JS/图标），跨源 AWS 云端 API 请求始终直连网络不缓存。
  */
 
-const CACHE_NAME = 'quick-todo-pwa-v2';
+const CACHE_NAME = 'quick-todo-pwa-v3';
 
 // 需要提前缓存的核心静态资源（统一使用相对路径，兼容 GitHub Pages）
 const CORE_ASSETS = [

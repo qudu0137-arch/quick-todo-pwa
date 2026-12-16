@@ -463,13 +463,20 @@ const state = {
   isInitialLoading: false,    // 首次进页面拉取云端数据时显示骨架/加载提示
   activeRequestCount: 0,      // 当前正在进行的网络请求数（控制顶部 Loading 条）
   inFlightTaskIds: new Set(), // 正在同步中的任务 ID 集合，防止手机连点导致重复提交
-  deferredInstallPrompt: null // 暂存 PWA 安装事件
+  confirmingDeleteId: null,   // 当前处于“确认删除”二次确认状态的任务 ID
+  confirmDeleteTimer: null,   // 删除二次确认的 3 秒自动恢复定时器
+  undoToastTimer: null,       // 底部 5 秒撤销条的自动关闭定时器
+  deferredInstallPrompt: null // 暂存 PWA 原生安装事件
 };
 
 const dom = {
-  // 全局 Loading 条 & 气泡
+  // 全局 Loading 条、气泡 & 安装引导弹窗
   loadingBar: document.getElementById('global-loading-bar'),
   toastContainer: document.getElementById('toast-container'),
+  installGuideModal: document.getElementById('install-guide-modal'),
+  installGuideBody: document.getElementById('install-guide-body'),
+  installGuideCloseBtn: document.getElementById('install-guide-close-btn'),
+  installGuideOkBtn: document.getElementById('install-guide-ok-btn'),
 
   // 认证页元素
   authView: document.getElementById('auth-view'),
@@ -632,6 +639,55 @@ function showToast(message, isAlert = false) {
 }
 
 /**
+ * 简单延时小工具（用于等待约 0.4 秒的勾选划线淡出动画）
+ */
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 在屏幕底部弹出持续 5 秒的「撤销完成」提示条
+ * @param {string} taskId - 刚刚完成的任务 ID
+ * @param {string} taskTitle - 任务标题
+ */
+function showUndoCompleteToast(taskId, taskTitle) {
+  // 清理旧的撤销条，避免连续勾选时堆叠多条
+  if (state.undoToastTimer) {
+    clearTimeout(state.undoToastTimer);
+    state.undoToastTimer = null;
+  }
+  dom.toastContainer.querySelectorAll('.toast-undo').forEach((node) => node.remove());
+
+  const shortTitle =
+    taskTitle && taskTitle.length > 14 ? taskTitle.slice(0, 14) + '…' : taskTitle || '该任务';
+
+  const el = document.createElement('div');
+  el.className = 'toast-undo';
+  el.innerHTML = `
+    <span class="toast-undo-text">已完成「${escapeHTML(shortTitle)}」</span>
+    <button type="button" class="toast-undo-btn">撤销</button>
+    <div class="toast-undo-progress" aria-hidden="true"></div>
+  `;
+
+  const undoBtn = el.querySelector('.toast-undo-btn');
+  undoBtn.addEventListener('click', async () => {
+    if (state.undoToastTimer) {
+      clearTimeout(state.undoToastTimer);
+      state.undoToastTimer = null;
+    }
+    el.remove();
+    await undoTaskComplete(taskId);
+  });
+
+  dom.toastContainer.appendChild(el);
+
+  state.undoToastTimer = setTimeout(() => {
+    el.remove();
+    state.undoToastTimer = null;
+  }, 5000);
+}
+
+/**
  * 控制顶部轻量 Loading 进度条与同步图标旋转状态
  */
 function setGlobalLoading(isStarting) {
@@ -754,12 +810,97 @@ async function syncTasksFromCloud({ silent = false, showInitialState = false } =
 }
 
 /**
+ * 重置任何处于“3 秒二次确认”状态的删除按钮
+ */
+function clearDeleteConfirm() {
+  if (state.confirmDeleteTimer) {
+    clearTimeout(state.confirmDeleteTimer);
+    state.confirmDeleteTimer = null;
+  }
+
+  if (state.confirmingDeleteId) {
+    const prevId = state.confirmingDeleteId;
+    state.confirmingDeleteId = null;
+
+    const escapedId = window.CSS && CSS.escape ? CSS.escape(prevId) : prevId;
+    const btn = dom.listContainer.querySelector(
+      `.delete-btn[data-id="${escapedId}"]`
+    );
+    if (btn) {
+      btn.classList.remove('is-confirming');
+      btn.textContent = '🗑';
+      btn.title = '删除此事项';
+      btn.setAttribute('aria-label', '删除此事项');
+    }
+  }
+}
+
+/**
+ * 点击删除按钮时的防误删二步流程：
+ * 第 1 次点击 -> 原地变为红色「确认删除」（3 秒内未点自动恢复）
+ * 第 2 次点击 -> 真正调用云端 DELETE 接口删除
+ */
+function handleDeleteClick(taskId, buttonEl) {
+  if (state.inFlightTaskIds.has(taskId)) return;
+
+  // 已经在 3 秒确认态里再次点击 -> 执行真正删除
+  if (state.confirmingDeleteId === taskId) {
+    clearDeleteConfirm();
+    handleDeleteTask(taskId);
+    return;
+  }
+
+  // 首次点击 -> 先复原其它可能正在确认的按钮，再把当前按钮变成红色「确认删除」
+  clearDeleteConfirm();
+  state.confirmingDeleteId = taskId;
+
+  if (buttonEl) {
+    buttonEl.classList.add('is-confirming');
+    buttonEl.textContent = '确认删除';
+    buttonEl.title = '3 秒内再次点击确认删除';
+    buttonEl.setAttribute('aria-label', '再次点击确认删除');
+  }
+
+  state.confirmDeleteTimer = setTimeout(() => {
+    clearDeleteConfirm();
+  }, 3000);
+}
+
+/**
+ * 点击底部 5 秒撤销条的「撤销」：立刻恢复任务为未完成并同步云端
+ */
+async function undoTaskComplete(taskId) {
+  if (state.inFlightTaskIds.has(taskId)) return;
+  const target = state.tasks.find((t) => t.id === taskId);
+  if (!target || !target.completed) return;
+
+  state.inFlightTaskIds.add(taskId);
+  try {
+    await updateTaskRecord(taskId, {
+      completed: false,
+      completedAt: null,
+      completedDate: null,
+      notified: false
+    });
+    renderApp();
+    showToast('已撤销，任务已恢复到「待办」');
+  } catch (error) {
+    showToast(error.message || '撤销失败，请重试', true);
+  } finally {
+    state.inFlightTaskIds.delete(taskId);
+  }
+}
+
+/**
  * 切换某条任务的完成/未完成状态并同步到云端（PUT /tasks/{taskId}）
+ * 勾选完成时：先播放约 0.4 秒划线淡出动画，再移入「当天已办」并弹出 5 秒撤销条
  */
 async function toggleTaskComplete(taskId) {
   if (state.inFlightTaskIds.has(taskId)) return;
   const target = state.tasks.find((t) => t.id === taskId);
   if (!target) return;
+
+  clearDeleteConfirm();
 
   const willComplete = !target.completed;
   const now = new Date();
@@ -776,12 +917,30 @@ async function toggleTaskComplete(taskId) {
         notified: false
       };
 
+  const escapedTaskId = window.CSS && CSS.escape ? CSS.escape(taskId) : taskId;
+  const cardEl = willComplete
+    ? dom.listContainer.querySelector(`.task-card[data-task-id="${escapedTaskId}"]`)
+    : null;
+
   state.inFlightTaskIds.add(taskId);
   try {
-    await updateTaskRecord(taskId, updates);
-    renderApp();
-    showToast(willComplete ? '已完成！已同步并移入「当天已办」' : '已恢复到「待办」');
+    if (willComplete) {
+      // 播放约 0.4 秒划线淡出动画，同时并行向 AWS 云端提交状态更新
+      if (cardEl) {
+        cardEl.classList.add('is-completing');
+      }
+      await Promise.all([updateTaskRecord(taskId, updates), sleep(400)]);
+      renderApp();
+      showUndoCompleteToast(taskId, target.title);
+    } else {
+      await updateTaskRecord(taskId, updates);
+      renderApp();
+      showToast('已恢复到「待办」');
+    }
   } catch (error) {
+    if (cardEl) {
+      cardEl.classList.remove('is-completing');
+    }
     showToast(error.message || '更新状态失败，请重试', true);
   } finally {
     state.inFlightTaskIds.delete(taskId);
@@ -1076,6 +1235,7 @@ function buildTaskCardHTML(task, viewType) {
     `;
   }
 
+  const isConfirmingDelete = state.confirmingDeleteId === task.id;
   const cardClasses = ['task-card'];
   if (isUrgent && !isDone) cardClasses.push('is-urgent');
   if (isDone) cardClasses.push('is-done');
@@ -1099,13 +1259,13 @@ function buildTaskCardHTML(task, viewType) {
 
       <button
         type="button"
-        class="delete-btn"
+        class="delete-btn ${isConfirmingDelete ? 'is-confirming' : ''}"
         data-action="delete"
         data-id="${escapeHTML(task.id)}"
-        title="删除此事项"
-        aria-label="删除此事项"
+        title="${isConfirmingDelete ? '3 秒内再次点击确认删除' : '删除此事项'}"
+        aria-label="${isConfirmingDelete ? '再次点击确认删除' : '删除此事项'}"
       >
-        🗑
+        ${isConfirmingDelete ? '确认删除' : '🗑'}
       </button>
     </article>
   `;
@@ -1234,6 +1394,7 @@ function applyQuickDeadline(type) {
 }
 
 function switchTab(tabName) {
+  clearDeleteConfirm();
   state.currentTab = tabName;
   dom.tabButtons.forEach((btn) => {
     const isActive = btn.dataset.tab === tabName;
@@ -1406,10 +1567,13 @@ function bindAppEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  // 4. 列表项操作（事件委托：勾选 / 删除 / 导出 .ics）
+  // 4. 列表项操作（事件委托：只有精准点复选框才勾选，删除需二次确认，点文字不误触）
   dom.listContainer.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
-    if (!actionEl) return;
+    if (!actionEl) {
+      clearDeleteConfirm();
+      return;
+    }
 
     const action = actionEl.dataset.action;
     const taskId = actionEl.dataset.id;
@@ -1417,9 +1581,17 @@ function bindAppEvents() {
     if (action === 'toggle') {
       toggleTaskComplete(taskId);
     } else if (action === 'delete') {
-      handleDeleteTask(taskId);
+      handleDeleteClick(taskId, actionEl);
     } else if (action === 'export-ics') {
+      clearDeleteConfirm();
       exportTaskToICS(taskId);
+    }
+  });
+
+  // 点击列表外其它区域时，自动取消“确认删除”状态
+  document.addEventListener('click', (event) => {
+    if (state.confirmingDeleteId && !event.target.closest('.delete-btn')) {
+      clearDeleteConfirm();
     }
   });
 
@@ -1429,26 +1601,42 @@ function bindAppEvents() {
   });
 
   dom.logoutBtn.addEventListener('click', async () => {
+    clearDeleteConfirm();
     await cognitoSignOut();
     showAuthView();
     showToast('已安全退出登录');
   });
 
-  // 6. 通知权限 & PWA 安装按钮
+  // 6. 通知权限 & 兼容国内浏览器的常驻 PWA 安装按钮
   dom.notifyToggleBtn.addEventListener('click', handleNotificationPermissionClick);
+  syncInstallButtonVisibility();
 
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     state.deferredInstallPrompt = event;
-    dom.installPwaBtn.classList.remove('hidden');
+    syncInstallButtonVisibility();
   });
 
-  dom.installPwaBtn.addEventListener('click', async () => {
-    if (!state.deferredInstallPrompt) return;
-    state.deferredInstallPrompt.prompt();
-    await state.deferredInstallPrompt.userChoice;
+  window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
-    dom.installPwaBtn.classList.add('hidden');
+    syncInstallButtonVisibility();
+    showToast('已安装到桌面，以后可以直接从桌面图标打开！');
+  });
+
+  dom.installPwaBtn.addEventListener('click', handleInstallButtonClick);
+
+  // 安装引导弹窗关闭事件（点叉号、点「我知道了」、点遮罩层或按 Esc 均可关闭）
+  dom.installGuideCloseBtn.addEventListener('click', closeInstallGuideModal);
+  dom.installGuideOkBtn.addEventListener('click', closeInstallGuideModal);
+  dom.installGuideModal.addEventListener('click', (event) => {
+    if (event.target === dom.installGuideModal) {
+      closeInstallGuideModal();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !dom.installGuideModal.classList.contains('hidden')) {
+      closeInstallGuideModal();
+    }
   });
 
   // 7. 切回网页前台时静默从云端拉一次最新数据（手机改完，电脑切回来自动同步！）
@@ -1457,6 +1645,142 @@ function bindAppEvents() {
       syncTasksFromCloud({ silent: true });
     }
   });
+}
+
+/**
+ * 判断当前是否已经运行在「独立安装好的桌面 PWA 应用」模式
+ */
+function isStandalonePWA() {
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true
+  );
+}
+
+/**
+ * 同步顶部「📲 安装」按钮显示状态：
+ * 常驻显示，仅当检测到已处于独立应用模式（standalone）时自动隐藏
+ */
+function syncInstallButtonVisibility() {
+  if (!dom.installPwaBtn) return;
+  dom.installPwaBtn.classList.toggle('hidden', isStandalonePWA());
+}
+
+/**
+ * 点击顶部「📲 安装」按钮：
+ * - 支持原生 PWA 安装（已捕获 beforeinstallprompt）-> 直接弹出原生安装弹窗
+ * - 国内自带浏览器 / iOS Safari 等未触发该事件 -> 弹出分场景图文步骤引导弹窗
+ */
+async function handleInstallButtonClick() {
+  if (state.deferredInstallPrompt) {
+    try {
+      state.deferredInstallPrompt.prompt();
+      const choice = await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      if (choice && choice.outcome === 'accepted') {
+        dom.installPwaBtn.classList.add('hidden');
+        showToast('正在添加到桌面...');
+      }
+      return;
+    } catch (error) {
+      console.warn('原生 PWA 安装弹窗调用失败，已切换为手动引导：', error);
+      state.deferredInstallPrompt = null;
+    }
+  }
+
+  openInstallGuideModal();
+}
+
+/**
+ * 自动识别手机系统与浏览器环境，弹出对应的「添加到桌面」引导弹窗
+ */
+function openInstallGuideModal() {
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isInAppBrowser = /MicroMessenger|QQ\/|Weibo/i.test(ua);
+
+  let html = '';
+
+  if (isIOS) {
+    html = `
+      <span class="guide-env-badge">🍎 已识别：iOS / Safari 浏览器</span>
+      ${
+        isInAppBrowser
+          ? '<div class="guide-tip">检测到当前在微信 / QQ 内置浏览器中打开，请先点击右上角 <strong>「⋯」</strong> 选择 <strong>「在默认浏览器 / Safari 中打开」</strong>，再按下面步骤添加。</div>'
+          : ''
+      }
+      <ol class="guide-steps">
+        <li class="guide-step">
+          <span class="guide-step-num">1</span>
+          <div>点击 Safari 浏览器底部的 <strong>分享图标（方框带向上箭头 ⎋）</strong></div>
+        </li>
+        <li class="guide-step">
+          <span class="guide-step-num">2</span>
+          <div>在弹出的菜单中向上滑动，找到并点击 <strong>「添加到主屏幕」</strong></div>
+        </li>
+        <li class="guide-step">
+          <span class="guide-step-num">3</span>
+          <div>点击右上角 <strong>「添加」</strong>，手机桌面就会出现「随手待办」独立图标</div>
+        </li>
+      </ol>
+    `;
+  } else if (isAndroid) {
+    html = `
+      <span class="guide-env-badge">🤖 已识别：安卓浏览器</span>
+      ${
+        isInAppBrowser
+          ? '<div class="guide-tip">检测到当前在微信 / QQ 内打开，请先点击右上角 <strong>「⋯」</strong> 选择 <strong>「在浏览器中打开」</strong>，再添加到桌面。</div>'
+          : ''
+      }
+      <ol class="guide-steps">
+        <li class="guide-step">
+          <span class="guide-step-num">1</span>
+          <div>点击浏览器底部或右上角的菜单按钮 <strong>「≡」</strong> 或 <strong>「⋮」</strong></div>
+        </li>
+        <li class="guide-step">
+          <span class="guide-step-num">2</span>
+          <div>在菜单中选择 <strong>「添加到桌面」</strong> 或 <strong>「发送至桌面」</strong>（部分手机在「工具箱 / 添加书签」里）</div>
+        </li>
+        <li class="guide-step">
+          <span class="guide-step-num">3</span>
+          <div>点击 <strong>「确定 / 添加」</strong>，即可在桌面像 App 一样一键打开</div>
+        </li>
+      </ol>
+      <div class="guide-tip">
+        <strong>桌面没出现图标？</strong> 国产手机系统可能会默认拦截快捷方式，请前往手机 <strong>「设置 → 应用管理 → 当前浏览器 → 权限管理」</strong>，开启 <strong>「桌面快捷方式」</strong> 权限后再重新添加。
+      </div>
+      <div class="guide-tip guide-tip-blue">
+        <strong>更佳体验建议：</strong> 使用 <strong>Edge</strong> 或 <strong>Chrome</strong> 浏览器打开本网址，点「安装」可直接唤起系统原生 PWA 安装，全屏体验更完整。
+      </div>
+    `;
+  } else {
+    html = `
+      <span class="guide-env-badge">💻 已识别：桌面端浏览器</span>
+      <ol class="guide-steps">
+        <li class="guide-step">
+          <span class="guide-step-num">1</span>
+          <div>在 <strong>Edge / Chrome</strong> 地址栏最右侧点击 <strong>安装应用图标</strong>（或右上角菜单「⋮」→「安装应用 / 将此站点作为应用安装」）</div>
+        </li>
+        <li class="guide-step">
+          <span class="guide-step-num">2</span>
+          <div>在手机上访问本网址时：<strong>安卓自带浏览器</strong> 点底部「≡」或「⋮」→「添加到桌面」；<strong>iPhone Safari</strong> 点底部分享图标 →「添加到主屏幕」</div>
+        </li>
+      </ol>
+      <div class="guide-tip guide-tip-blue">
+        <strong>提示：</strong> 国产安卓浏览器如无法添加桌面图标，可在手机设置中为该浏览器开启「桌面快捷方式」权限，或换用 Edge / Chrome 浏览器。
+      </div>
+    `;
+  }
+
+  dom.installGuideBody.innerHTML = html;
+  dom.installGuideModal.classList.remove('hidden');
+}
+
+function closeInstallGuideModal() {
+  dom.installGuideModal.classList.add('hidden');
 }
 
 function registerServiceWorker() {

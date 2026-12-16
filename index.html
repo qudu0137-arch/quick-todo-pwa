@@ -194,12 +194,12 @@
           <span id="notify-toggle-text">开启提醒</span>
         </button>
 
-        <!-- 安装到手机桌面按钮（浏览器支持 PWA 安装时自动显示） -->
+        <!-- 安装到手机桌面按钮（常驻显示，仅在已安装的独立应用模式下自动隐藏） -->
         <button
           id="install-pwa-btn"
           type="button"
-          class="pill-btn pill-btn-accent hidden"
-          aria-label="安装应用到桌面"
+          class="pill-btn pill-btn-accent"
+          aria-label="安装或添加到手机桌面"
         >
           <span class="pill-icon" aria-hidden="true">📲</span>
           <span>安装</span>
@@ -322,8 +322,41 @@
     </footer>
   </div>
 
-  <!-- 屏幕底部轻量气泡提示（Toast） -->
+  <!-- 屏幕底部轻量气泡提示（Toast）与可点击的撤销条（Undo Snackbar） -->
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <!-- 兼容国内浏览器 / iOS Safari 的「添加到桌面」分场景引导弹窗 -->
+  <div
+    id="install-guide-modal"
+    class="modal-backdrop hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="install-guide-title"
+  >
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-icon" aria-hidden="true">📲</span>
+          <h2 id="install-guide-title" class="modal-title">添加到手机桌面</h2>
+        </div>
+        <button
+          id="install-guide-close-btn"
+          type="button"
+          class="modal-close-btn"
+          aria-label="关闭引导弹窗"
+        >
+          ✕
+        </button>
+      </div>
+
+      <!-- 根据当前手机系统与浏览器，由 app.js 动态渲染对应引导步骤 -->
+      <div id="install-guide-body" class="modal-body"></div>
+
+      <button id="install-guide-ok-btn" type="button" class="primary-block-btn modal-ok-btn">
+        我知道了
+      </button>
+    </div>
+  </div>
 
   <!-- 引入核心逻辑脚本 -->
   <script src="./app.js"></script>
